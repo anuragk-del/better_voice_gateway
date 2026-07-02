@@ -1,0 +1,272 @@
+# ============================================
+# UNLEASHX DEV - Single connection container
+# Use: docker compose -f docker-compose.dev.yml up -d
+# ============================================
+
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: unleashx-nginx
+    ports:
+      - "8000:8000"
+      - "80:80"
+      - "443:443"
+      - "9010:9010"
+    volumes:
+      - ./nginx-entrypoint.sh:/docker-entrypoint-custom.sh:ro
+      - ./nginx.prod.conf:/etc/nginx/nginx.prod.conf:ro
+      - ./nginx.dev.conf:/etc/nginx/nginx.dev.conf:ro
+      - ./nginx-logs:/var/log/nginx
+    entrypoint: ["/bin/sh", "/docker-entrypoint-custom.sh"]
+    command: ["nginx", "-g", "daemon off;"]
+    environment:
+      - ENVIRONMENT=dev
+    env_file:
+      - ./agents/.env
+    depends_on:
+      - connection-1
+      - websocket-front
+      - metrics-dashboard
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 300M
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  audiosocket-adapter:
+    build:
+      context: .
+      dockerfile: Dockerfile.audiosocket
+    container_name: unleashx-audiosocket
+    environment:
+      - AUDIO_PORT=9019
+      - AI_WS_URL=ws://nginx:8000/asterisk/ws
+    env_file:
+      - ./agents/.env
+    ports:
+      - "9019:9019"
+    depends_on:
+      - nginx
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 500M
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+
+  agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: unleashx-agent-api
+    ports:
+      - "5656:5656"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - SERVICE_TYPE=api
+      - CONNECTION_SERVICE_URL=http://nginx:80
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 500M
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5656/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================
+  # WEBSOCKET FRONTEND SERVER
+  # Simple WebSocket server for frontend testing
+  # ============================================
+  websocket-front:
+    build:
+      context: .
+      dockerfile: Dockerfile.websocket-front
+    container_name: unleashx-websocket-front
+    ports:
+      - "8080:8080"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+      - ./frontend:/app/frontend
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  connection-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-1
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=1
+      - INTERNAL_PORT=8001
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.14.187.1:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '2.5'
+          memory: 4G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  # ============================================
+  # OTEL COLLECTOR (low overhead trace sink)
+  # ============================================
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: unleashx-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:13133/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # REDIS (cross-container active_calls release propagation)
+  # Dev-mode note: only one connection container normally runs here so the
+  # cross-container leak doesn't actually manifest, but we still start Redis
+  # so code paths are identical to production and the publish/subscribe
+  # plumbing is exercised during dev testing. Internal-only (no host port).
+  # ============================================
+  redis:
+    image: redis:8-alpine
+    container_name: unleashx-redis
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "no", "--save", ""]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ============================================
+  # METRICS DASHBOARD (read-only aggregator UI)
+  # Dev: single connection container only — override targets
+  # ============================================
+  metrics-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.metrics-dashboard
+    container_name: unleashx-metrics-dashboard
+    ports:
+      - "8090:8090"
+    environment:
+      - DASHBOARD_USERNAME=Lucifer
+      - DASHBOARD_PASSWORD=Morningstar
+      - DASHBOARD_REFRESH_SECONDS=10
+      - METRICS_TARGET_TIMEOUT_SECS=1.5
+      - METRICS_TARGETS=http://unleashx-connection-1:8001
+    env_file:
+      - ./agents/.env
+    depends_on:
+      - connection-1
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+networks:
+  unleashx-network:
+    driver: bridge

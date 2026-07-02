@@ -1,0 +1,19 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copy package.json and install dependencies
+COPY agents/telephony/asterisk_audiosocket/package.json ./package.json
+RUN npm install
+
+# Copy the adapter script
+COPY agents/telephony/asterisk_audiosocket/audiosocket_adapter.js ./audiosocket_adapter.js
+
+EXPOSE 9019
+
+# Sensible defaults; can be overridden via docker-compose
+ENV AUDIO_PORT=9019
+ENV AI_WS_URL=ws://nginx:8000/asterisk/ws
+
+CMD ["node", "audiosocket_adapter.js"]
+

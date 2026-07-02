@@ -1,0 +1,53 @@
+# Dockerfile for Agent Config API Service
+# Single instance - handles agent configuration and call logging
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libsndfile1 \
+    ffmpeg \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements file
+COPY requirements.txt .
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install langfuse==2.60.2
+
+# Copy the entire application
+COPY . .
+
+# Set Python path
+ENV PYTHONPATH=/app:$PYTHONPATH
+
+# Expose API port
+EXPOSE 5656
+
+# Startup script for API service
+RUN cat <<'EOF' > /app/start-api.sh
+#!/bin/bash
+set -e
+
+echo "================================="
+echo "Starting UnleashX Agent API..."
+echo "Container: Agent Config + Call Log API"
+echo "================================="
+
+# Skip embedding warmup - let it lazy-load on first use
+# This prevents OOM during startup
+echo "[Startup] Skipping embedding warmup (will lazy-load on first use)"
+
+echo "Starting Agent Configuration & Call Log API on port 5656..."
+exec python agents/services/agent_config.py
+EOF
+RUN chmod +x /app/start-api.sh
+
+CMD ["/app/start-api.sh"]
+

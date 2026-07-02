@@ -1,0 +1,82 @@
+# Dockerfile for Connection Service (Voice Calls)
+# Multiple instances - load balanced by nginx
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libsndfile1 \
+    ffmpeg \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements file
+COPY requirements.txt .
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install langfuse==2.60.2
+# Install uvloop for better async performance
+RUN pip install uvloop
+
+# Copy the entire application
+COPY . .
+
+# Set Python path
+ENV PYTHONPATH=/app:$PYTHONPATH
+
+# Default ports (overridden by env vars)
+EXPOSE 8001 8002 8003 8081
+
+# Startup script for connection service
+RUN cat <<'EOF' > /app/start-connection.sh
+#!/bin/bash
+set -e
+
+# Get container ID and port from environment
+CONTAINER_ID=${CONTAINER_ID:-1}
+INTERNAL_PORT=${INTERNAL_PORT:-8001}
+
+echo "================================="
+echo "Starting UnleashX Connection Service"
+echo "Container ID: $CONTAINER_ID"
+echo "Internal Port: $INTERNAL_PORT"
+echo "Ozonetel Webhook Port: ${OZONETEL_WEBHOOK_PORT:-8081}"
+echo "================================="
+
+# Skip embedding warmup - let it lazy-load on first use
+# This prevents OOM during startup with multiple containers
+echo "[Startup] Skipping embedding warmup (will lazy-load on first use)"
+
+# Optional self-healing for machine-bound Hecttor activation state.
+# Enabled by default for connection containers; set to false to disable.
+if [ "${HECTTOR_CLEAR_ACTIVATION_ON_BOOT:-true}" = "true" ]; then
+  echo "[Startup] Clearing Hecttor local activation/cache state"
+  rm -rf /root/.cache/hecttor /root/.config/hecttor /root/.hecttor /tmp/hecttor /tmp/.hecttor || true
+fi
+
+echo "Starting Connection Service on port $INTERNAL_PORT..."
+
+# Override SERVER_PORT with INTERNAL_PORT for this container
+export SERVER_PORT=$INTERNAL_PORT
+
+# Start Ozonetel webhook listener in background
+OZONETEL_WEBHOOK_PORT=${OZONETEL_WEBHOOK_PORT:-8081}
+uvicorn agents.telephony.ozonetel.webhook:app \
+  --host 0.0.0.0 \
+  --port "$OZONETEL_WEBHOOK_PORT" \
+  --workers 1 \
+  --log-level info &
+WEBHOOK_PID=$!
+echo "Ozonetel webhook running on port $OZONETEL_WEBHOOK_PORT (pid $WEBHOOK_PID)"
+
+exec python agents/connection.py
+EOF
+RUN chmod +x /app/start-connection.sh
+
+CMD ["/app/start-connection.sh"]
+

@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flow Builder Test</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+        }
+        .section {
+            margin-bottom: 25px;
+        }
+        label {
+            display: block;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 8px;
+        }
+        input, textarea, select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+        input:focus, textarea:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        textarea {
+            font-family: 'Courier New', monospace;
+            min-height: 200px;
+            resize: vertical;
+        }
+        .row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .response {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 8px;
+            display: none;
+        }
+        .response.success {
+            background: #d4edda;
+            border: 2px solid #28a745;
+            color: #155724;
+            display: block;
+        }
+        .response.error {
+            background: #f8d7da;
+            border: 2px solid #dc3545;
+            color: #721c24;
+            display: block;
+        }
+        .toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .toggle input[type="checkbox"] {
+            width: auto;
+        }
+        .flow-preview {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 10px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #333;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .example-btn {
+            background: #6c757d;
+            margin-bottom: 10px;
+            padding: 10px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎯 Flow Builder Test</h1>
+        <p class="subtitle">Test the graph-based conversation flow</p>
+
+        <div class="section">
+            <label>📞 Phone Numbers</label>
+            <div class="row">
+                <div>
+                    <label>From Phone</label>
+                    <input type="text" id="fromPhone" value="08062810336">
+                </div>
+                <div>
+                    <label>To Phone</label>
+                    <input type="text" id="toPhone" value="7617208258">
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <label>🌐 API Endpoint</label>
+            <input type="text" id="apiUrl" value="http://localhost:5656/agent-config" placeholder="http://your-server:5656/agent-config">
+        </div>
+
+        <div class="section">
+            <div class="toggle">
+                <input type="checkbox" id="enableFlow" checked>
+                <label for="enableFlow">Enable Flow Builder (uncheck for normal single-prompt call)</label>
+            </div>
+        </div>
+
+        <div class="section" id="flowSection">
+            <label>🔄 Flow Configuration (JSON)</label>
+            <button class="example-btn" onclick="loadExampleFlow()">Load Banking Example Flow</button>
+            <textarea id="flowConfig">{
+  "start_node": "greeting",
+  "routing_strategy": "keyword",
+  "nodes": {
+    "greeting": {
+      "prompt": "Greet warmly and ask how to help",
+      "next_nodes": ["main"]
+    },
+    "main": {
+      "prompt": "Help with their request",
+      "next_nodes": ["end"]
+    },
+    "end": {
+      "prompt": "Say goodbye",
+      "is_terminal": true,
+      "next_nodes": []
+    }
+  }
+}</textarea>
+            <div class="flow-preview" id="flowPreview"></div>
+        </div>
+
+        <div class="section">
+            <label>💬 Global Prompt</label>
+            <textarea id="globalPrompt" style="min-height: 80px;">You are a helpful assistant. Be professional and clear.</textarea>
+        </div>
+
+        <div class="section">
+            <button onclick="makeCall()">📞 Make Call</button>
+        </div>
+
+        <div class="response" id="response"></div>
+    </div>
+
+    <script>
+        // Update flow preview
+        document.getElementById('flowConfig').addEventListener('input', updateFlowPreview);
+        document.getElementById('enableFlow').addEventListener('change', function() {
+            document.getElementById('flowSection').style.display = this.checked ? 'block' : 'none';
+        });
+
+        function updateFlowPreview() {
+            const flowConfig = document.getElementById('flowConfig').value;
+            const preview = document.getElementById('flowPreview');
+            try {
+                const flow = JSON.parse(flowConfig);
+                const nodes = Object.keys(flow.nodes || {});
+                preview.innerHTML = `<strong>Flow Structure:</strong><br>${nodes.length} nodes: ${nodes.join(' → ')}<br>Start: ${flow.start_node}<br>Strategy: ${flow.routing_strategy}`;
+            } catch (e) {
+                preview.innerHTML = `<strong>Invalid JSON</strong>`;
+            }
+        }
+        updateFlowPreview();
+
+        function loadExampleFlow() {
+            document.getElementById('flowConfig').value = `{
+  "start_node": "greeting",
+  "routing_strategy": "keyword",
+  "nodes": {
+    "greeting": {
+      "prompt": "Greet the user warmly and ask how you can help them today.",
+      "next_nodes": ["understand_intent"]
+    },
+    "understand_intent": {
+      "prompt": "Listen to what the user wants. Common requests: balance, transfer, help.",
+      "next_nodes": ["check_balance", "transfer_money", "general_help"]
+    },
+    "check_balance": {
+      "prompt": "Help check their account balance. Ask for account number.",
+      "next_nodes": ["anything_else", "end"]
+    },
+    "transfer_money": {
+      "prompt": "Guide through money transfer. Confirm all details.",
+      "next_nodes": ["end"]
+    },
+    "general_help": {
+      "prompt": "Provide general banking help.",
+      "next_nodes": ["understand_intent", "end"]
+    },
+    "anything_else": {
+      "prompt": "Ask if there's anything else you can help with.",
+      "next_nodes": ["understand_intent", "end"]
+    },
+    "end": {
+      "prompt": "Thank the user and say goodbye.",
+      "is_terminal": true,
+      "next_nodes": []
+    }
+  }
+}`;
+            updateFlowPreview();
+        }
+
+        async function makeCall() {
+            const fromPhone = document.getElementById('fromPhone').value;
+            const toPhone = document.getElementById('toPhone').value;
+            const apiUrl = document.getElementById('apiUrl').value;
+            const enableFlow = document.getElementById('enableFlow').checked;
+            const globalPrompt = document.getElementById('globalPrompt').value;
+            const responseDiv = document.getElementById('response');
+            
+            // Build request payload
+            const payload = {
+                callData: {
+                    agent_id: "flow_test_" + Date.now(),
+                    to_phone: toPhone,
+                    from_phone: fromPhone,
+                    number_context: "test_flow",
+                    provider: 3,
+                    metadata: {
+                        agent_id: 1001,
+                        phone_number: toPhone,
+                        workflow_id: 5001,
+                        prompt: globalPrompt,
+                        track_id: "flow_test",
+                        rate_limit: 16000,
+                        no_of_channels: 1,
+                        encoding: "linear16",
+                        packet_size: 20,
+                        call_id: "flow_call_" + Date.now()
+                    },
+                    agent_details: {
+                        assistant: {
+                            name: "Flow Test Bot",
+                            prompt: globalPrompt,
+                            initial_message: "Hello! How can I help you today?",
+                            interruption: { enabled: true, interruption_value: 2 },
+                            stt: { service: "deepgram", model_name: "nova-2", language: "en", api_key: "x" },
+                            llm: { service: "openai", model_name: "gpt-4o-mini", max_tokens: 200, temperature: 0.7, api_key: "x" },
+                            tts: { service: "elevenlabs", voice_name: "Sarah", voice_id: "EXAVITQu4vr4xnSDxMaL", model_name: "eleven_turbo_v2_5", language: "en", api_key: "x" },
+                            voicemail: { enabled: true, message: "Ending call." },
+                            ideal_case: { ideal_message: "Are you there?", ideal_end_message: "Goodbye!", silence_timeout: 10 },
+                            call_settings: { call_recording: true, voice_activity_detection: true, tool_calling: false, max_call_duration: 600 },
+                            transfer_settings: { is_transferable: false }
+                        }
+                    }
+                }
+            };
+
+            // Add flow if enabled
+            if (enableFlow) {
+                try {
+                    const flowConfig = JSON.parse(document.getElementById('flowConfig').value);
+                    payload.callData.agent_details.assistant.flow = flowConfig;
+                    responseDiv.textContent = "🎯 Triggering call with Flow Builder...";
+                } catch (e) {
+                    responseDiv.className = "response error";
+                    responseDiv.textContent = "❌ Invalid flow JSON: " + e.message;
+                    return;
+                }
+            } else {
+                responseDiv.textContent = "📞 Triggering normal call (no flow)...";
+            }
+            responseDiv.className = "response success";
+
+            // Make API call
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    responseDiv.className = "response success";
+                    responseDiv.innerHTML = `
+                        <strong>✅ Call Triggered Successfully!</strong><br><br>
+                        Agent ID: ${data.agent_id}<br>
+                        Timestamp: ${data.timestamp}<br>
+                        <br>
+                        <strong>Call Details:</strong><br>
+                        From: ${fromPhone}<br>
+                        To: ${toPhone}<br>
+                        Flow Enabled: ${enableFlow ? 'Yes 🎯' : 'No'}<br>
+                        ${enableFlow ? '<br><em>Check server logs for flow routing: 🔀 Routing: node1 → node2</em>' : ''}
+                    `;
+                } else {
+                    responseDiv.className = "response error";
+                    responseDiv.innerHTML = `<strong>❌ Error:</strong><br><pre>${JSON.stringify(data, null, 2)}</pre>`;
+                }
+            } catch (error) {
+                responseDiv.className = "response error";
+                responseDiv.textContent = "❌ Network Error: " + error.message;
+            }
+        }
+    </script>
+</body>
+</html>
+

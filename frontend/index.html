@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Gateway - WebSocket Chat</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            max-width: 600px;
+            width: 100%;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2em;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 0.9em;
+        }
+
+        .status-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 30px;
+            padding: 15px;
+            border-radius: 10px;
+            background: #f5f5f5;
+        }
+
+        .status-indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ccc;
+            transition: all 0.3s;
+        }
+
+        .status-indicator.connected {
+            background: #4CAF50;
+            box-shadow: 0 0 10px rgba(76, 175, 80, 0.5);
+        }
+
+        .status-indicator.connecting {
+            background: #ff9800;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .status-text {
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        button {
+            flex: 1;
+            padding: 15px 25px;
+            font-size: 1em;
+            font-weight: 600;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-connect {
+            background: linear-gradient(135deg, #4CAF50, #45a049);
+            color: white;
+        }
+        
+        .btn-disconnect {
+            background: linear-gradient(135deg, #f44336, #d32f2f);
+            color: white;
+        }
+        
+        .listening-indicator {
+            text-align: center;
+            padding: 15px;
+            background: linear-gradient(135deg, #4CAF50, #45a049);
+            color: white;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-weight: 600;
+            display: none;
+        }
+
+        .listening-indicator.active {
+            display: block;
+            animation: pulse 2s infinite;
+        }
+
+        .log-container {
+            background: #1e1e1e;
+            border-radius: 10px;
+            padding: 20px;
+            max-height: 300px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 0.85em;
+        }
+        
+        .log-entry {
+            margin: 5px 0;
+            padding: 5px;
+            border-radius: 3px;
+        }
+        
+        .log-info {
+            color: #2196F3;
+        }
+        
+        .log-success {
+            color: #4CAF50;
+        }
+        
+        .log-error {
+            color: #f44336;
+        }
+
+        .log-warn {
+            color: #ff9800;
+        }
+        
+        .hidden {
+            display: none;
+        }
+
+        .config {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 10px;
+        }
+
+        .config label {
+            display: block;
+            margin-bottom: 5px;
+            color: #333;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+
+        .config input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎤 Voice Gateway</h1>
+        <p class="subtitle">WebSocket Voice Chat Interface</p>
+
+        <div class="config">
+            <label for="wsUrl">WebSocket URL:</label>
+            <input type="text" id="wsUrl" value="wss://voicex.tryunleashx.com/testing-websocket" placeholder="wss://voicex.tryunleashx.com/testing-websocket">
+        </div>
+
+        <div class="status-container">
+            <div class="status-indicator" id="statusIndicator"></div>
+            <span class="status-text" id="statusText">Disconnected</span>
+        </div>
+        
+        <div class="listening-indicator" id="listeningIndicator">
+            🎤 Listening... Speak naturally
+        </div>
+        
+        <div class="controls">
+            <button id="connectBtn" class="btn-connect">Connect</button>
+            <button id="disconnectBtn" class="btn-disconnect hidden">Disconnect</button>
+        </div>
+        
+        <div class="log-container" id="logContainer">
+            <div class="log-entry log-info">Ready to connect...</div>
+        </div>
+    </div>
+
+    <script>
+        class VoiceGateway {
+            constructor() {
+                this.ws = null;
+                this.isConnected = false;
+                this.audioContext = null;
+                this.mediaStream = null;
+                this.audioWorkletNode = null;
+                this.audioWorkletProcessor = null;
+                this.audioQueue = [];
+                this.isPlaying = false;
+                
+                // UI elements
+                this.connectBtn = document.getElementById('connectBtn');
+                this.disconnectBtn = document.getElementById('disconnectBtn');
+                this.statusIndicator = document.getElementById('statusIndicator');
+                this.statusText = document.getElementById('statusText');
+                this.listeningIndicator = document.getElementById('listeningIndicator');
+                this.logContainer = document.getElementById('logContainer');
+                this.wsUrlInput = document.getElementById('wsUrl');
+                
+                this.setupEventListeners();
+            }
+            
+            setupEventListeners() {
+                this.connectBtn.addEventListener('click', () => this.connect());
+                this.disconnectBtn.addEventListener('click', () => this.disconnect());
+            }
+
+            log(message, type = 'info') {
+                const timestamp = new Date().toLocaleTimeString();
+                const entry = document.createElement('div');
+                entry.className = `log-entry log-${type}`;
+                entry.textContent = `[${timestamp}] ${message}`;
+                this.logContainer.appendChild(entry);
+                this.logContainer.scrollTop = this.logContainer.scrollHeight;
+            }
+
+            updateStatus(text, className) {
+                this.statusText.textContent = text;
+                this.statusIndicator.className = `status-indicator ${className}`;
+            }
+
+            async connect() {
+                const wsUrl = this.wsUrlInput.value.trim();
+                if (!wsUrl) {
+                    this.log('Please enter a WebSocket URL', 'error');
+                    return;
+                }
+
+                this.log(`Connecting to ${wsUrl}...`, 'info');
+                this.updateStatus('Connecting...', 'connecting');
+                this.connectBtn.disabled = true;
+                
+                try {
+                this.ws = new WebSocket(wsUrl);
+                this.ws.binaryType = 'arraybuffer';
+                
+                this.ws.onopen = () => {
+                    this.isConnected = true;
+                    this.updateStatus('Connected', 'connected');
+                        this.log('Connected to WebSocket', 'success');
+                        this.connectBtn.classList.add('hidden');
+                        this.disconnectBtn.classList.remove('hidden');
+                        this.connectBtn.disabled = false;
+                        this.startAudioCapture();
+                };
+                
+                this.ws.onmessage = (event) => {
+                        if (event.data instanceof ArrayBuffer) {
+                            this.handleAudioData(event.data);
+                    } else {
+                            this.log(`Received: ${event.data}`, 'info');
+                    }
+                };
+                
+                this.ws.onclose = () => {
+                    this.isConnected = false;
+                        this.updateStatus('Disconnected', '');
+                        this.log('WebSocket disconnected', 'warn');
+                        this.connectBtn.classList.remove('hidden');
+                        this.disconnectBtn.classList.add('hidden');
+                        this.stopAudioCapture();
+                };
+                
+                this.ws.onerror = (error) => {
+                        this.log(`WebSocket error: ${error}`, 'error');
+                        this.updateStatus('Error', '');
+                        this.connectBtn.disabled = false;
+                    };
+
+                } catch (error) {
+                    this.log(`Connection error: ${error.message}`, 'error');
+                    this.updateStatus('Error', '');
+                    this.connectBtn.disabled = false;
+                }
+            }
+            
+            disconnect() {
+                if (this.ws) {
+                    this.ws.close();
+                    this.ws = null;
+                }
+                this.isConnected = false;
+                this.updateStatus('Disconnected', '');
+                this.stopAudioCapture();
+                this.connectBtn.classList.remove('hidden');
+                this.disconnectBtn.classList.add('hidden');
+            }
+
+            async startAudioCapture() {
+                try {
+                    // Request microphone access
+                    this.mediaStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            sampleRate: 8000,
+                            channelCount: 1,
+                            echoCancellation: true,
+                            noiseSuppression: true,
+                            autoGainControl: true
+                        }
+                    });
+                    
+                    this.log('Microphone access granted', 'success');
+                    this.listeningIndicator.classList.add('active');
+
+                    // Create audio context at 8kHz
+                    this.audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                        sampleRate: 8000
+                    });
+
+                    // Create media stream source
+                    const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+
+                    // Create script processor for audio capture
+                    const bufferSize = 4096;
+                    const processor = this.audioContext.createScriptProcessor(bufferSize, 1, 1);
+
+                    processor.onaudioprocess = (e) => {
+                        if (!this.isConnected || !this.ws) return;
+
+                        const inputData = e.inputBuffer.getChannelData(0);
+                        
+                        // Convert Float32 to Int16 PCM
+                        const pcmData = new Int16Array(inputData.length);
+                        for (let i = 0; i < inputData.length; i++) {
+                            // Clamp to [-1, 1] and convert to 16-bit integer
+                            const sample = Math.max(-1, Math.min(1, inputData[i]));
+                            pcmData[i] = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+                        }
+
+                        // Send raw PCM data
+                        if (this.ws.readyState === WebSocket.OPEN) {
+                            this.ws.send(pcmData.buffer);
+                        }
+                    };
+                    
+                    source.connect(processor);
+                    processor.connect(this.audioContext.destination);
+
+                    // Store processor for cleanup
+                    this.audioProcessor = processor;
+                    
+                } catch (error) {
+                    this.log(`Microphone error: ${error.message}`, 'error');
+                    this.listeningIndicator.classList.remove('active');
+                }
+            }
+
+            stopAudioCapture() {
+                if (this.mediaStream) {
+                    this.mediaStream.getTracks().forEach(track => track.stop());
+                    this.mediaStream = null;
+                }
+
+                if (this.audioProcessor) {
+                    this.audioProcessor.disconnect();
+                    this.audioProcessor = null;
+                }
+
+                if (this.audioContext && this.audioContext.state !== 'closed') {
+                    this.audioContext.close();
+                    this.audioContext = null;
+                }
+
+                this.listeningIndicator.classList.remove('active');
+                this.log('Stopped audio capture', 'info');
+            }
+
+            handleAudioData(arrayBuffer) {
+                // Accumulate audio data
+                this.audioQueue.push(arrayBuffer);
+
+                // Play accumulated audio when we have enough data (about 100ms at 8kHz = 1600 bytes)
+                if (this.audioQueue.length > 0 && !this.isPlaying) {
+                    this.playAudioQueue();
+                }
+            }
+
+            async playAudioQueue() {
+                if (this.isPlaying || this.audioQueue.length === 0) return;
+
+                this.isPlaying = true;
+
+                // Combine all queued audio
+                let totalLength = 0;
+                for (const chunk of this.audioQueue) {
+                    totalLength += chunk.byteLength;
+                }
+
+                const combinedBuffer = new ArrayBuffer(totalLength);
+                const combinedView = new Uint8Array(combinedBuffer);
+                let offset = 0;
+
+                for (const chunk of this.audioQueue) {
+                    combinedView.set(new Uint8Array(chunk), offset);
+                    offset += chunk.byteLength;
+                }
+
+                this.audioQueue = [];
+
+                // Create audio context for playback if needed
+                if (!this.playbackContext) {
+                    this.playbackContext = new (window.AudioContext || window.webkitAudioContext)({
+                        sampleRate: 8000
+                    });
+                }
+
+                // Convert Int16 PCM to Float32 for Web Audio API
+                const pcmData = new Int16Array(combinedBuffer);
+                const floatData = new Float32Array(pcmData.length);
+
+                for (let i = 0; i < pcmData.length; i++) {
+                    floatData[i] = pcmData[i] / 32768.0;
+                }
+
+                // Create audio buffer
+                const audioBuffer = this.playbackContext.createBuffer(1, floatData.length, 8000);
+                audioBuffer.getChannelData(0).set(floatData);
+
+                // Create source and play
+                const source = this.playbackContext.createBufferSource();
+                source.buffer = audioBuffer;
+                source.connect(this.playbackContext.destination);
+
+                source.onended = () => {
+                    this.isPlaying = false;
+                    // Play next chunk if available
+                    if (this.audioQueue.length > 0) {
+                        setTimeout(() => this.playAudioQueue(), 10);
+                    }
+                };
+
+                source.start(0);
+            }
+        }
+
+        // Initialize when page loads
+        document.addEventListener('DOMContentLoaded', () => {
+            new VoiceGateway();
+        });
+    </script>
+</body>
+</html>

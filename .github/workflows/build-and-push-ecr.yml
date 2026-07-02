@@ -1,0 +1,53 @@
+name: Build & Push to ECR
+
+on:
+  push:
+    branches:
+      - master
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-south-1
+
+      - name: Login to ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push Docker Image
+        env:
+          REGISTRY: 248189913243.dkr.ecr.ap-south-1.amazonaws.com
+          REPO: voice-gateway
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $REGISTRY/$REPO:$IMAGE_TAG .
+          docker tag $REGISTRY/$REPO:$IMAGE_TAG $REGISTRY/$REPO:latest
+          docker push $REGISTRY/$REPO:$IMAGE_TAG
+          docker push $REGISTRY/$REPO:latest
+
+      - name: Update kubeconfig for EKS
+        run: |
+          aws eks update-kubeconfig \
+            --name voice-calling-eks \
+            --region ap-south-1
+
+      - name: Restart Kubernetes Deployment
+        run: |
+          kubectl -n voice-gateway rollout restart deployment voice-gateway
+
+      - name: Wait for rollout to complete
+        run: |
+          kubectl -n voice-gateway rollout status deployment voice-gateway
+
+      - name: Output
+        run: echo "Deployment restarted and new image should be live!"

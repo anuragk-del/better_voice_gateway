@@ -1,0 +1,50 @@
+{
+  "to_phone": "07617208258",
+  "from_phone": "8062810349",
+  "agent_config": {
+    "assistant": {
+      "prompt": "You are a professional, secure banking assistant for NeoBank. Always maintain a polite, formal, and helpful tone",
+      "llm": {
+        "service": "openai",
+        "model": "gpt-4o",
+        "api_key": ""
+      },
+      "flow": {
+        "start_node": "node_welcome",
+        "nodes": {
+          "node_welcome": {
+            "type": "speak",
+            "text": "Welcome to NeoBank Support. I am your automated assistant.",
+            "next_nodes": ["node_disclaimer"]
+          },
+          "node_disclaimer": {
+            "type": "speak",
+            "text": "Please be aware that this call is being recorded for quality and training purposes.",
+            "next_nodes": ["node_auth_collection"]
+          },
+          "node_auth_collection": {
+            "type": "conversational",
+            "prompt": "GOAL: Ask the user for their 4-digit PIN for security verification.\nINSTRUCTIONS:\n1. Politely ask for the PIN.\n2. If the user provides it, call 'transition_to_node' with 'node_verifying'.\n3. If the user refuses, explain it is required.",
+            "next_nodes": ["node_verifying"]
+          },
+          "node_verifying": {
+            "type": "speak",
+            "text": "Thank you. Please wait a moment while I verify your details... ... Success. Your identity is confirmed.",
+            "next_nodes": ["node_main_menu"]
+          },
+          "node_main_menu": {
+            "type": "conversational",
+            "prompt": "GOAL: Assist the user with Balance Check or Transfers.\nCONTEXT: User is verified. Balance is $5,000.\nINSTRUCTIONS:\n1. Ask how you can help.\n2. If they want balance, tell them the total.\n3. If they say 'Goodbye', call 'transition_to_node' with 'node_goodbye'.",
+            "next_nodes": ["node_goodbye"]
+          },
+          "node_goodbye": {
+            "type": "speak",
+            "text": "Thank you for banking with NeoBank. Have a wonderful day.",
+            "next_nodes": [],
+            "is_terminal": true
+          }
+        }
+      }
+    }
+  }
+}

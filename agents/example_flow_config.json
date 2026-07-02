@@ -1,0 +1,82 @@
+{
+  "assistant": {
+    "prompt": "You are a helpful banking assistant. Be professional, clear, and friendly.",
+    "initial_message": "Hello! Welcome to our bank. How can I help you today?",
+    "timezone": "Asia/Kolkata",
+    
+    "flow": {
+      "start_node": "greeting",
+      "routing_strategy": "keyword",
+      "nodes": {
+        "greeting": {
+          "prompt": "Greet the user warmly and ask how you can help them today. Keep it brief.",
+          "next_nodes": ["understand_intent"]
+        },
+        "understand_intent": {
+          "prompt": "Listen carefully to understand what the user wants. Ask clarifying questions if needed. Common requests: check balance, transfer money, general help.",
+          "next_nodes": ["check_balance", "transfer_money", "general_help"]
+        },
+        "check_balance": {
+          "prompt": "Help the user check their account balance. Ask for their account number if not provided. Be specific and clear with the balance information.",
+          "next_nodes": ["anything_else", "end"]
+        },
+        "transfer_money": {
+          "prompt": "Guide the user through transferring money. Ask for: recipient account, amount, and confirmation. Be thorough and confirm all details before proceeding.",
+          "next_nodes": ["confirm_transfer", "cancel", "end"]
+        },
+        "confirm_transfer": {
+          "prompt": "Confirm the transfer details with the user. Repeat back: recipient, amount, and ask for final confirmation.",
+          "next_nodes": ["transfer_complete", "cancel"]
+        },
+        "transfer_complete": {
+          "prompt": "Inform the user that the transfer was successful. Provide transaction ID and summary.",
+          "next_nodes": ["anything_else", "end"]
+        },
+        "general_help": {
+          "prompt": "Provide general help and information about banking services. Be helpful and informative.",
+          "next_nodes": ["understand_intent", "end"]
+        },
+        "anything_else": {
+          "prompt": "Ask if there's anything else you can help the user with today. Be polite and patient.",
+          "next_nodes": ["understand_intent", "end"]
+        },
+        "cancel": {
+          "prompt": "Acknowledge the cancellation and ask if there's anything else you can help with.",
+          "next_nodes": ["understand_intent", "end"]
+        },
+        "end": {
+          "prompt": "Thank the user for calling and wish them a great day. End the conversation gracefully.",
+          "is_terminal": true,
+          "next_nodes": []
+        }
+      }
+    },
+    
+    "stt": {
+      "service": "deepgram",
+      "model": "nova-2"
+    },
+    "llm": {
+      "service": "openai",
+      "model_name": "gpt-4o-mini"
+    },
+    "tts": {
+      "service": "elevenlabs",
+      "voice_id": "KYiVPerWcenyBTIvWbfY",
+      "model": "eleven_flash_v2_5"
+    },
+    "interruption": {
+      "enabled": true,
+      "interruption_value": 2
+    },
+    "recording": {
+      "is_recording": true,
+      "recording_cloud": "s3"
+    },
+    "voicemail": {
+      "enabled": true,
+      "message": "I am ending the call as it is going to voicemail."
+    }
+  }
+}
+

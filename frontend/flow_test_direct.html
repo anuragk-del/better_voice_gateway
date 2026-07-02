@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flow Builder - Direct WebSocket Test</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 800px;
+            width: 100%;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 32px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 16px;
+        }
+
+        .config-section {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .config-section h3 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+
+        textarea {
+            width: 100%;
+            min-height: 200px;
+            padding: 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            resize: vertical;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        button {
+            flex: 1;
+            padding: 15px 30px;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .btn-start {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .btn-start:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-stop {
+            background: #dc3545;
+            color: white;
+        }
+
+        .btn-stop:hover:not(:disabled) {
+            background: #c82333;
+            transform: translateY(-2px);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status {
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-weight: 500;
+            text-align: center;
+        }
+
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .status.connecting {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .transcript {
+            background: #f8f9fa;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 20px;
+            min-height: 200px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .transcript h3 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+
+        .transcript-item {
+            padding: 10px;
+            margin-bottom: 10px;
+            border-radius: 8px;
+            animation: fadeIn 0.3s ease;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .user-message {
+            background: #e3f2fd;
+            color: #0d47a1;
+        }
+
+        .bot-message {
+            background: #f3e5f5;
+            color: #4a148c;
+        }
+
+        .flow-message {
+            background: #fff3e0;
+            color: #e65100;
+            font-weight: 600;
+        }
+
+        .timestamp {
+            font-size: 12px;
+            opacity: 0.7;
+            margin-left: 10px;
+        }
+
+        .audio-visualizer {
+            width: 100%;
+            height: 60px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            margin: 20px 0;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .visualizer-bar {
+            display: inline-block;
+            width: 4px;
+            margin: 0 2px;
+            background: linear-gradient(to top, #667eea, #764ba2);
+            border-radius: 2px;
+            animation: pulse 0.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { height: 20px; }
+            50% { height: 50px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎯 Flow Builder Direct Test</h1>
+        <p class="subtitle">Test your conversation flow directly via WebSocket</p>
+
+        <div class="config-section">
+            <h3>Flow Configuration (JSON)</h3>
+            <textarea id="flowConfig">{
+  "start_node": "greeting",
+  "routing_strategy": "sequential",
+  "nodes": {
+    "greeting": {
+      "prompt": "Greet the user warmly and ask what you can help with today.",
+      "next_nodes": ["collect_info"]
+    },
+    "collect_info": {
+      "prompt": "Ask the user for their name and favorite color. Be friendly and conversational.",
+      "next_nodes": ["confirm"]
+    },
+    "confirm": {
+      "prompt": "Repeat back the user's name and favorite color, then say goodbye.",
+      "next_nodes": []
+    }
+  }
+}</textarea>
+        </div>
+
+        <div class="status disconnected" id="status">
+            ⚪ Disconnected - Click "Start Flow Test" to begin
+        </div>
+
+        <div class="button-group">
+            <button class="btn-start" id="startBtn" onclick="startFlowTest()">
+                🚀 Start Flow Test
+            </button>
+            <button class="btn-stop" id="stopBtn" onclick="stopFlowTest()" disabled>
+                ⏹️ Stop Test
+            </button>
+        </div>
+
+        <div class="audio-visualizer" id="visualizer" style="display: none;">
+            <div id="visualizerBars"></div>
+        </div>
+
+        <div class="transcript">
+            <h3>Conversation Transcript</h3>
+            <div id="transcriptContent">
+                <p style="color: #999; font-style: italic;">Conversation will appear here...</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let audioContext = null;
+        let mediaStream = null;
+        let audioWorkletNode = null;
+        let isConnected = false;
+        let playbackAudioContext = null;
+
+        const statusEl = document.getElementById('status');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const transcriptContent = document.getElementById('transcriptContent');
+        const visualizer = document.getElementById('visualizer');
+        const flowConfigEl = document.getElementById('flowConfig');
+
+        function updateStatus(state, message) {
+            statusEl.className = `status ${state}`;
+            statusEl.textContent = message;
+        }
+
+        function addTranscript(type, message) {
+            const item = document.createElement('div');
+            item.className = `transcript-item ${type}-message`;
+            
+            const time = new Date().toLocaleTimeString();
+            item.innerHTML = `${message}<span class="timestamp">${time}</span>`;
+            
+            transcriptContent.appendChild(item);
+            transcriptContent.scrollTop = transcriptContent.scrollHeight;
+        }
+
+        async function startFlowTest() {
+            try {
+                // Parse flow config
+                let flowConfig;
+                try {
+                    flowConfig = JSON.parse(flowConfigEl.value);
+                } catch (e) {
+                    alert('Invalid JSON in flow configuration!');
+                    return;
+                }
+
+                startBtn.disabled = true;
+                transcriptContent.innerHTML = '';
+                
+                updateStatus('connecting', '🔄 Connecting to local server...');
+
+                // Request microphone access
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        sampleRate: 16000,
+                        channelCount: 1,
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+
+                // Create audio context
+                audioContext = new AudioContext({ sampleRate: 16000 });
+                const source = audioContext.createMediaStreamSource(mediaStream);
+
+                // Connect to WebSocket (using /ws endpoint for direct connection)
+                const callId = `flow_test_${Date.now()}`;
+                ws = new WebSocket(`ws://localhost:8000/ws?call_id=${callId}`);
+
+                ws.onopen = async () => {
+                    isConnected = true;
+                    updateStatus('connected', '✅ Connected! Speak now...');
+                    stopBtn.disabled = false;
+                    visualizer.style.display = 'block';
+                    
+                    addTranscript('flow', '🎯 Flow Builder Activated!');
+                    
+                    // Send initial config with flow
+                    const initMessage = {
+                        type: 'config',
+                        config: {
+                            flow: flowConfig,
+                            llm: {
+                                service: 'openai',
+                                model_name: 'gpt-4o-mini',
+                                max_tokens: 200
+                            },
+                            tts: {
+                                service: 'elevenlabs',
+                                voice_id: 'EXAVITQu4vr4xnSDxMaL'
+                            },
+                            stt: {
+                                service: 'deepgram',
+                                model_name: 'nova-2'
+                            }
+                        }
+                    };
+                    ws.send(JSON.stringify(initMessage));
+
+                    // Start audio streaming
+                    startAudioStream(source);
+                };
+
+                ws.onmessage = async (event) => {
+                    try {
+                        if (typeof event.data === 'string') {
+                            const message = JSON.parse(event.data);
+                            handleServerMessage(message);
+                        } else {
+                            // Binary audio data from server (Blob)
+                            if (event.data instanceof Blob) {
+                                const arrayBuffer = await event.data.arrayBuffer();
+                                await playAudio(arrayBuffer);
+                            } else {
+                                await playAudio(event.data);
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Error processing message:', e);
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    console.error('WebSocket error:', error);
+                    updateStatus('disconnected', '❌ Connection error!');
+                    stopFlowTest();
+                };
+
+                ws.onclose = () => {
+                    updateStatus('disconnected', '⚪ Disconnected');
+                    stopFlowTest();
+                };
+
+            } catch (error) {
+                console.error('Error starting flow test:', error);
+                alert(`Error: ${error.message}`);
+                updateStatus('disconnected', '❌ Failed to start');
+                startBtn.disabled = false;
+            }
+        }
+
+        function startAudioStream(source) {
+            // Create a script processor to capture audio
+            const processor = audioContext.createScriptProcessor(4096, 1, 1);
+            
+            processor.onaudioprocess = (e) => {
+                if (!isConnected) return;
+                
+                const inputData = e.inputBuffer.getChannelData(0);
+                const pcm16 = new Int16Array(inputData.length);
+                
+                // Convert Float32 to Int16 PCM
+                for (let i = 0; i < inputData.length; i++) {
+                    const s = Math.max(-1, Math.min(1, inputData[i]));
+                    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                }
+                
+                // Send audio to server
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(pcm16.buffer);
+                }
+            };
+            
+            source.connect(processor);
+            processor.connect(audioContext.destination);
+            audioWorkletNode = processor;
+        }
+
+        function handleServerMessage(message) {
+            console.log('Server message:', message);
+            
+            // Log ALL messages to help debug
+            addTranscript('flow', `📦 Received: ${JSON.stringify(message).substring(0, 100)}...`);
+            
+            if (message.type === 'transcription') {
+                addTranscript('user', `👤 You: ${message.text}`);
+            } else if (message.type === 'llm_response') {
+                addTranscript('bot', `🤖 Bot: ${message.text}`);
+            } else if (message.type === 'flow_transition') {
+                addTranscript('flow', `🔀 Flow: Moved to "${message.node}" node`);
+            } else if (message.type === 'error') {
+                addTranscript('flow', `❌ Error: ${message.message}`);
+            }
+        }
+
+        async function playAudio(audioData) {
+            console.log('🔊 Received audio:', audioData.byteLength, 'bytes');
+            
+            // Skip empty audio
+            if (audioData.byteLength === 0) {
+                console.warn('⚠️ Received empty audio data');
+                return;
+            }
+            
+            // Initialize audio context if needed
+            if (!playbackAudioContext) {
+                playbackAudioContext = new (window.AudioContext || window.webkitAudioContext)({
+                    sampleRate: 16000
+                });
+            }
+            
+            // Convert ArrayBuffer to Int16Array (PCM16)
+            const pcm16 = new Int16Array(audioData);
+            
+            if (pcm16.length === 0) {
+                console.warn('⚠️ PCM16 array is empty');
+                return;
+            }
+            
+            // Convert Int16 PCM to Float32 for Web Audio API
+            const float32 = new Float32Array(pcm16.length);
+            for (let i = 0; i < pcm16.length; i++) {
+                float32[i] = pcm16[i] / 32768.0;
+            }
+            
+            // Create audio buffer
+            const audioBuffer = playbackAudioContext.createBuffer(1, float32.length, 16000);
+            audioBuffer.getChannelData(0).set(float32);
+            
+            // Play the audio
+            const source = playbackAudioContext.createBufferSource();
+            source.buffer = audioBuffer;
+            source.connect(playbackAudioContext.destination);
+            source.start(0);
+            
+            console.log('✅ Playing audio:', pcm16.length, 'samples');
+        }
+
+        function stopFlowTest() {
+            isConnected = false;
+            
+            if (audioWorkletNode) {
+                audioWorkletNode.disconnect();
+                audioWorkletNode = null;
+            }
+            
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => track.stop());
+                mediaStream = null;
+            }
+            
+            if (audioContext) {
+                audioContext.close();
+                audioContext = null;
+            }
+            
+            if (playbackAudioContext) {
+                playbackAudioContext.close();
+                playbackAudioContext = null;
+            }
+            
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+            
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            visualizer.style.display = 'none';
+            
+            updateStatus('disconnected', '⚪ Disconnected');
+        }
+    </script>
+</body>
+</html>
+

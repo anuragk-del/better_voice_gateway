@@ -1,0 +1,79 @@
+# Core API Dependencies (agent_config.py)
+python-dotenv==1.1.1
+fastapi==0.118.0
+uvicorn==0.37.0
+pydantic==2.11.10
+starlette==0.48.0
+python-multipart>=0.0.9  # FastAPI/Starlette form parsing (Plivo webhooks, uploads)
+
+# Async & HTTP
+aiohttp==3.12.15
+aiofiles==24.1.0
+httpx==0.28.1
+websockets==15.0.1
+boto3
+aioboto3  # Required for AWS Bedrock LLM service
+
+# Logging
+loguru==0.7.3
+
+# Observability & Tracing (Langfuse Direct SDK - works with self-hosted)
+langfuse>=2.60.0
+opentelemetry-api>=1.27.0
+opentelemetry-sdk>=1.27.0
+opentelemetry-exporter-otlp-proto-grpc>=1.27.0
+
+# AI Services (for agent.py)
+openai==1.99.1
+anthropic==0.88.0
+deepgram-sdk==4.7.0
+sarvamai
+elevenlabs==0.2.2
+azure-cognitiveservices-speech==1.40.0
+cartesia
+google-genai~=1.24.0
+google-api-core>=2.11.0
+google-cloud-speech>=2.20.0
+google-cloud-texttospeech>=2.26.0
+
+# Audio Processing (minimal)
+onnxruntime==1.23.0
+numpy==1.26.4
+scipy==1.16.2
+soxr==0.5.0.post1
+soundfile==0.12.1
+pyloudnorm==0.1.1
+deepfilternet==0.5.6
+torch==2.2.2
+torchaudio==2.2.2
+pydub==0.25.1  # For MP3 audio file support (requires ffmpeg)
+
+# UnleashX Framework Dependencies
+protobuf==5.29.5
+Pillow==11.3.0
+Markdown==3.9
+nltk==3.9.2
+docstring_parser==0.17.0
+
+# Database
+pymongo==4.10.1
+qdrant-client==1.9.2
+
+# Utilities
+click==8.3.0
+requests==2.32.5
+typing_extensions==4.15.0
+
+# Embeddings
+optimum[onnxruntime]==1.17.1
+transformers==4.33.3
+sentence-transformers==2.2.2
+faiss-cpu>=1.8.0  # Updated for Python 3.12+ compatibility
+
+# Cross-container active_calls release via pub/sub (strictly optional at runtime;
+# connection containers fall back to local cleanup + sweeper if Redis is unreachable).
+# redis-py 5.0 is the minimum that shipped a stable `redis.asyncio` submodule;
+# leaving the upper bound open so patch / minor upgrades (incl. 6.x, 7.x) flow
+# in on rebuild. Currently pip resolves to 7.4.x or newer.
+redis>=5.0.0
+

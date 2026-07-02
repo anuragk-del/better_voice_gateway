@@ -1,0 +1,23 @@
+{
+  "name": "asterisk-audiosocket-adapter",
+  "version": "1.0.0",
+  "description": "AudioSocket adapter for bridging Asterisk TCP protocol to WebSocket",
+  "main": "audiosocket_adapter.js",
+  "scripts": {
+    "start": "node audiosocket_adapter.js"
+  },
+  "keywords": [
+    "asterisk",
+    "audiosocket",
+    "websocket",
+    "telephony"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "ws": "^8.14.2",
+    "@aws-sdk/client-s3": "^3.0.0",
+    "dotenv": "^16.0.0"
+  }
+}
+

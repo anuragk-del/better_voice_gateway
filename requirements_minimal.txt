@@ -1,0 +1,34 @@
+# Minimal requirements for testing Flow Builder
+python-dotenv==1.1.1
+fastapi==0.118.0
+uvicorn==0.37.0
+pydantic==2.11.10
+starlette==0.48.0
+python-multipart>=0.0.9
+
+# HTTP & Websockets
+aiohttp==3.12.15
+aiofiles==24.1.0
+httpx==0.28.1
+websockets==15.0.1
+
+# Logging
+loguru==0.7.3
+
+# AI Services (core)
+openai==1.99.1
+deepgram-sdk==4.7.0
+elevenlabs==0.2.2
+
+# Utilities
+requests==2.32.5
+typing_extensions==4.15.0
+
+# Audio (minimal - for STT/TTS)
+numpy==1.26.4
+soundfile==0.12.1
+pydub==0.25.1
+
+# Framework
+protobuf==5.29.5
+

@@ -1,0 +1,640 @@
+# ============================================
+# UNLEASHX MULTI-CONTAINER SETUP
+# Optimized for 30 CPU instance
+# 9 connection containers + nginx + api
+# Expected capacity: 80-100 concurrent calls
+# ============================================
+
+# Shared logging config. mode: non-blocking decouples each container's stdout
+# from the Docker json-file writer — if the daemon can't keep up with a burst,
+# Docker drops the oldest lines from the container's ring buffer instead of
+# back-pressuring the container's stdout.write. This prevents one container's
+# log flood (e.g. agent-api payload dumps, ozonetel webhook dumps) from
+# stalling other containers' event loops — which was producing the audio
+# sender's 20ms cadence slips. max-buffer-size 4m gives many seconds of
+# headroom at our current log volume; raise if you ever see "dropped" lines.
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    mode: "non-blocking"
+    max-buffer-size: "4m"
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  # ============================================
+  # NGINX LOAD BALANCER
+  # Distributes WebSocket connections across containers
+  # ============================================
+  nginx:
+    image: nginx:alpine
+    container_name: unleashx-nginx
+    ports:
+      - "8000:8000"  # WebSocket endpoint for SAN connections
+      - "80:80"      # HTTP endpoint (optional)
+      - "443:443"    # For future SSL/TLS support
+      - "9010:9010"  # HTTP endpoint for audio socket
+    volumes:
+      - ./nginx-entrypoint.sh:/docker-entrypoint-custom.sh:ro
+      - ./nginx.prod.conf:/etc/nginx/nginx.prod.conf:ro
+      - ./nginx.dev.conf:/etc/nginx/nginx.dev.conf:ro
+      - ./nginx-logs:/var/log/nginx
+    entrypoint: ["/bin/sh", "/docker-entrypoint-custom.sh"]
+    command: ["nginx", "-g", "daemon off;"]
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-production}  # Default to production, can be overridden
+    env_file:
+      - ./agents/.env
+    depends_on:
+      - connection-1
+      - connection-2
+      - connection-3
+      - connection-4
+      - connection-5
+      - connection-6
+      - connection-7
+      - connection-8
+      - connection-9
+      - websocket-front
+      - metrics-dashboard
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 512M
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  # ============================================
+  # AudioSocket Adapter (Asterisk <-> AI bridge)
+  # ============================================
+  audiosocket-adapter:
+    build:
+      context: .
+      dockerfile: Dockerfile.audiosocket
+    container_name: unleashx-audiosocket
+    environment:
+      - AUDIO_PORT=9019
+      - AI_WS_URL=ws://nginx:8000/asterisk/ws
+    env_file:
+      - ./agents/.env
+    ports:
+      - "9019:9019"   # TCP port for Asterisk AudioSocket
+    depends_on:
+      - nginx
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - unleashx-network
+
+  # ============================================
+  # AGENT CONFIG API (Single Instance)
+  # ============================================
+  agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: unleashx-agent-api
+    ports:
+      - "5656:5656"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - SERVICE_TYPE=api
+      - CONNECTION_SERVICE_URL=http://nginx:80
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5656/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+
+  # ============================================
+  # WEBSOCKET FRONTEND SERVER
+  # Simple WebSocket server for frontend testing
+  # ============================================
+  websocket-front:
+    build:
+      context: .
+      dockerfile: Dockerfile.websocket-front
+    container_name: unleashx-websocket-front
+    ports:
+      - "8080:8080"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+      - ./frontend:/app/frontend
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+
+  # ============================================
+  # OTEL COLLECTOR (low overhead trace sink)
+  # ============================================
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: unleashx-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:13133/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # REDIS (cross-container active_calls release propagation)
+  # Internal only — no host port exposed. Connection containers publish the
+  # call identifiers of every released call so other containers can pop their
+  # local active_calls mirror. Redis is strictly best-effort; if this service
+  # is down, connection containers continue working via the local sweeper
+  # and the explicit release path. No call-path code depends on Redis.
+  # ============================================
+  redis:
+    # Redis 8.x is the current GA line (8.6.2 as of March 2025). The `8-alpine`
+    # tag tracks the latest stable 8.x.y patch — futureproof within the major
+    # version. Bump explicitly if/when Redis 9 becomes stable.
+    image: redis:8-alpine
+    container_name: unleashx-redis
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "no", "--save", ""]
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ============================================
+  # METRICS DASHBOARD (read-only aggregator UI)
+  # ============================================
+  metrics-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.metrics-dashboard
+    container_name: unleashx-metrics-dashboard
+    ports:
+      - "8090:8090"
+    environment:
+      - DASHBOARD_USERNAME=Lucifer
+      - DASHBOARD_PASSWORD=Morningstar
+      - DASHBOARD_REFRESH_SECONDS=10
+      - METRICS_TARGET_TIMEOUT_SECS=1.5
+    env_file:
+      - ./agents/.env
+    depends_on:
+      - connection-1
+      - connection-2
+      - connection-3
+      - connection-4
+      - connection-5
+      - connection-6
+      - connection-7
+      - connection-8
+      - connection-9
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1G
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ============================================
+  # CONNECTION CONTAINERS (9 instances)
+  # Each handles ~4-5 concurrent calls (CPU 2.5, memory 6G)
+  # ============================================
+  
+  connection-1:
+    # No profile - starts by default (both dev and production)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-1
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=1
+      - INTERNAL_PORT=8001
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-2:
+    # No profile - starts by default (production mode)
+    # To run in dev mode, use: docker compose --profile dev up -d
+    # This will exclude connection-2 through connection-9
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-2
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=2
+      - INTERNAL_PORT=8002
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-3:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-3
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=3
+      - INTERNAL_PORT=8003
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-4:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-4
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=4
+      - INTERNAL_PORT=8004
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-5:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-5
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=5
+      - INTERNAL_PORT=8005
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-6:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-6
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=6
+      - INTERNAL_PORT=8006
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-7:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-7
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=7
+      - INTERNAL_PORT=8007
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-8:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-8
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=8
+      - INTERNAL_PORT=8008
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+  connection-9:
+    # No profile - starts by default (production mode)
+    build:
+      context: .
+      dockerfile: Dockerfile.connection
+    container_name: unleashx-connection-9
+    depends_on:
+      - agent-api
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - CONTAINER_ID=9
+      - INTERNAL_PORT=8009
+      - AGENT_API_URL=http://unleashx-agent-api:5656
+      - WEBHOOK_BASE_URL=http://34.93.50.14:8000
+    env_file:
+      - ./agents/.env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 9G
+    volumes:
+      - ./agents:/app/agents
+      - ./unleashx:/app/unleashx
+    restart: unless-stopped
+    networks:
+      - unleashx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8009/health"]
+      interval: 300s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging: *default-logging
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+networks:
+  unleashx-network:
+    driver: bridge
